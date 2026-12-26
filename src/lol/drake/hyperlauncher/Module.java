@@ -100,6 +100,8 @@ public class Module extends XposedModule implements IconSync.Host {
     private static volatile boolean prewarming;
     private static boolean coldGesture;
     private static float gestureX, gestureY;
+    private static volatile boolean tapped;
+    private static volatile long tappedAt;
     private static Method getLauncher;
     private static boolean prewarmArmed;
 
@@ -382,6 +384,12 @@ public class Module extends XposedModule implements IconSync.Host {
         });
         hook(nav.getDeclaredMethod("checkAndLauncherHome")).intercept(chain -> {
             if (!proxyMode()) return chain.proceed();
+            // A tap on the bottom strip is not a request to go home.
+            if (tapped && SystemClock.uptimeMillis() - tappedAt < 1500) {
+                log(Log.INFO, TAG, "tap fix: ignored go-home after a tap");
+                return null;
+            }
+            log(Log.INFO, TAG, "tap fix: go-home passed");
             bringOwnLauncherFront();
             return null;
         });
@@ -415,6 +423,7 @@ public class Module extends XposedModule implements IconSync.Host {
             }
             if (a == MotionEvent.ACTION_DOWN) {
                 gestureDownAt = SystemClock.uptimeMillis();
+                tapped = false;
                 if (heldUp != null) heldUp.run();
                 touching = true;
                 openMode = false;
@@ -431,6 +440,12 @@ public class Module extends XposedModule implements IconSync.Host {
                 gestureY = ev.getRawY();
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 touching = false;
+                float slop = 3 * android.view.ViewConfiguration.get(currentApplication()).getScaledTouchSlop();
+                tapped = a == MotionEvent.ACTION_UP
+                        && Math.hypot(ev.getRawX() - gestureX, ev.getRawY() - gestureY) < slop;
+                tappedAt = SystemClock.uptimeMillis();
+                if (tapped) log(Log.INFO, TAG, "tap fix: tap on gesture strip, homeGesture=" + homeGesture
+                        + " top=" + topPackage());
                 if (homeGesture) {
                     main.postDelayed(this::catchTouches, 24);
                     for (long wait : new long[]{120, 280, 480, 800}) main.postDelayed(this::endHomeGestureIfRested, wait);
